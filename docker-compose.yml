@@ -1,0 +1,41 @@
+version: '3.8'
+
+services:
+  database:
+    image: mongo:6.0
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo-data:/data/db
+
+  backend-node:
+    build:
+      context: ./backend-node
+    ports:
+      - "5000:5000"
+    environment:
+      - PORT_NODE=5000
+      - MONGODB_URI=mongodb://database:27017/regime_backtest
+      - JWT_SECRET=docker_secret_key
+    depends_on:
+      - database
+
+  backend-python:
+    build:
+      context: ./backend-python
+    ports:
+      - "8000:8000"
+    environment:
+      - PORT_PYTHON=8000
+
+  frontend:
+    build:
+      context: ./frontend
+    ports:
+      - "5173:5173"
+    environment:
+      - VITE_API_URL_NODE=http://localhost:5000
+      - VITE_API_URL_PYTHON=http://localhost:8000
+
+volumes:
+  mongo-data:
