@@ -163,10 +163,14 @@ export default function Chart({
   }, [height, upColor, downColor]);
 
   // ── Update candle data ────────────────────────────────────────────────────
+  const lengthRef = useRef(0);
   useEffect(() => {
     if (seriesRef.current && data.length) {
       seriesRef.current.setData(data);
-      chartRef.current?.timeScale().fitContent();
+      if (lengthRef.current !== data.length) {
+         chartRef.current?.timeScale().fitContent();
+         lengthRef.current = data.length;
+      }
       drawOverlay();
     }
   }, [data, drawOverlay]);

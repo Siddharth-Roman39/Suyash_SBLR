@@ -12,6 +12,8 @@ export const getHistoricalData = asyncHandler(async (req, res) => {
     const symbol   = (req.query.symbol   || 'BTCUSDT').toUpperCase();
     const interval = req.query.interval  || '1m';
     const limit    = Math.min(parseInt(req.query.limit) || 100, 1000); // cap at 1000
+    const startTime = req.query.startTime ? parseInt(req.query.startTime) : null;
+    const endTime   = req.query.endTime ? parseInt(req.query.endTime) : null;
 
     // Validate interval
     if (!VALID_INTERVALS.includes(interval)) {
@@ -25,6 +27,6 @@ export const getHistoricalData = asyncHandler(async (req, res) => {
         throw new Error(`Invalid symbol '${symbol}'.`);
     }
 
-    const data = await fetchHistoricalData(symbol, interval, limit);
+    const data = await fetchHistoricalData(symbol, interval, limit, startTime, endTime);
     res.json({ symbol, interval, limit, count: data.length, data });
 });

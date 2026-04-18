@@ -15,6 +15,7 @@ export default function BacktestResults() {
   const [symbol, setSymbol] = useState('BTCUSDT');
   const [strategy, setStrategy] = useState('SMA');
   const [mode, setMode] = useState('BACKTEST'); // 'BACKTEST' | 'PIPELINE'
+  const [activeTab, setActiveTab] = useState('METRICS'); // 'METRICS' | 'TRADES' | 'ANALYSIS'
   
   // State
   const [loading, setLoading] = useState(false);
@@ -92,7 +93,7 @@ export default function BacktestResults() {
   };
 
   useEffect(() => {
-    if (!data || !data.equityCurve || !chartContainerRef.current) return;
+    if (!data || !data.equityCurve || !chartContainerRef.current || activeTab !== 'METRICS') return;
     
     // Clear old chart
     if (chartInstanceRef.current) {
@@ -140,8 +141,32 @@ export default function BacktestResults() {
     
     return () => {
       window.removeEventListener('resize', handleResize);
+      if (chartInstanceRef.current) {
+        chartInstanceRef.current.remove();
+        chartInstanceRef.current = null;
+      }
     };
-  }, [data]);
+  }, [data, activeTab]);
+
+  const calcTradeStats = (trades) => {
+    if (!trades || trades.length === 0) return { netProfit: 0, grossProfit: 0, grossLoss: 0, total: 0, wins: 0, losses: 0, winRate: 0, profitFactor: 0 };
+    let grossProfit = 0;
+    let grossLoss = 0;
+    let wins = 0;
+    let losses = 0;
+    trades.forEach(t => {
+        if (t.netPnl > 0) { grossProfit += t.netPnl; wins++; }
+        else { grossLoss += Math.abs(t.netPnl); losses++; } // netPnl could be 0, we can count it as loss or separate
+    });
+    const netProfit = grossProfit - grossLoss;
+    const winRate = (wins / trades.length) * 100;
+    const profitFactor = grossLoss === 0 ? (grossProfit > 0 ? 99.9 : 0) : grossProfit / grossLoss;
+    return { netProfit, grossProfit, grossLoss, total: trades.length, wins, losses, winRate, profitFactor };
+  };
+
+  const allStats = data?.pairedTrades ? calcTradeStats(data.pairedTrades) : null;
+  const longStats = data?.pairedTrades ? calcTradeStats(data.pairedTrades.filter(t => t.type === 'LONG')) : null;
+  const shortStats = data?.pairedTrades ? calcTradeStats(data.pairedTrades.filter(t => t.type === 'SHORT')) : null;
 
   return (
     <div className="p-6 space-y-6">
@@ -209,57 +234,256 @@ export default function BacktestResults() {
 
       {/* ── Standard Output ── */}
       {data && data.metrics && (
-          <>
-            {/* Metrics Row */}
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                <MetricCard title="Total Net Profit" value={`$${data.metrics.profit}`} good={data.metrics.profit > 0} />
-                <MetricCard title="CAGR" value={`${data.metrics.cagr}%`} good={data.metrics.cagr > 0} />
-                <MetricCard title="Max Drawdown" value={`${data.metrics.drawdown}%`} good={data.metrics.drawdown > -20} />
-                <MetricCard title="Sharpe Ratio" value={data.metrics.sharpe} good={data.metrics.sharpe > 1} />
+          <div className="flex flex-col gap-6">
+            {/* Tabs Header */}
+            <div className="flex items-center gap-6 border-b border-borderDim pb-2">
+                <button
+                    onClick={() => setActiveTab('METRICS')}
+                    className={`pb-2 text-sm font-bold transition-all border-b-2 ${activeTab === 'METRICS' ? 'border-accentBlue text-accentBlue' : 'border-transparent text-textSecondary hover:text-textPrimary'}`}
+                >
+                    Metrics & Equity
+                </button>
+                <button
+                    onClick={() => setActiveTab('TRADES')}
+                    className={`pb-2 text-sm font-bold transition-all border-b-2 ${activeTab === 'TRADES' ? 'border-accentBlue text-accentBlue' : 'border-transparent text-textSecondary hover:text-textPrimary'}`}
+                >
+                    List of Trades
+                </button>
+                <button
+                    onClick={() => setActiveTab('ANALYSIS')}
+                    className={`pb-2 text-sm font-bold transition-all border-b-2 ${activeTab === 'ANALYSIS' ? 'border-accentBlue text-accentBlue' : 'border-transparent text-textSecondary hover:text-textPrimary'}`}
+                >
+                    Trades Analysis
+                </button>
             </div>
 
-            <div className="glass-card p-6">
-                <div className="flex justify-between items-center mb-6">
-                <h2 className="text-lg font-bold flex items-center gap-2">
-                    <Maximize2 size={16} className="text-accentBlue" />
-                    Simulated Equity Curve ($100,000 Base)
-                </h2>
-                <div className="flex gap-2">
-                    <span className="px-3 py-1 bg-white/5 border border-borderDim rounded text-xs font-mono">
-                         Trades Executed: {data.trades.length}
-                    </span>
-                </div>
-                </div>
-                <div ref={chartContainerRef} className="w-full h-[350px]" />
-            </div>
-            
-            {/* Mini Trade Log */}
-            {data.trades.length > 0 && (
-                <div className="glass-card p-5 max-h-[300px] overflow-auto">
-                    <h2 className="text-sm uppercase tracking-wider text-textMuted font-bold mb-4">Trade Execution Log</h2>
-                    <ul className="space-y-2">
-                        {data.trades.slice().reverse().map((t, idx) => (
-                            <li key={idx} className="flex justify-between items-center bg-bgSecondary p-3 rounded-lg border border-borderDim">
-                                <span className="font-mono text-xs text-textSecondary">{t.time || 'N/A'}</span>
-                                <span className={`text-xs font-bold px-2 py-1 rounded ${t.type === 'BUY' ? 'bg-accentGreen/10 text-accentGreen' : 'bg-accentRed/10 text-accentRed'}`}>{t.type}</span>
-                                <span className="font-mono text-sm">${t.price.toFixed(2)}</span>
-                            </li>
-                        ))}
-                    </ul>
+            {activeTab === 'METRICS' && (
+                <div className="space-y-6">
+                    {/* Extended Metrics Grid - TradingView Style */}
+                    <div className="glass-card p-6">
+                        <h2 className="text-sm uppercase tracking-wider text-textMuted font-bold mb-4">Performance Summary</h2>
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-2">
+                            <DetailedMetric title="Net Profit" value={`$${data.metrics.profit}`} good={data.metrics.profit > 0} />
+                            <DetailedMetric title="Gross Profit" value={`$${data.metrics.grossProfit}`} good={true} />
+                            <DetailedMetric title="Gross Loss" value={`$${data.metrics.grossLoss}`} good={false} />
+                            <DetailedMetric title="Max Drawdown" value={`${data.metrics.drawdown}%`} good={data.metrics.drawdown > -20} />
+                            
+                            <DetailedMetric title="Buy & Hold Return" value={`${data.metrics.buyHoldReturn}%`} good={data.metrics.buyHoldReturn > 0} />
+                            <DetailedMetric title="CAGR" value={`${data.metrics.cagr}%`} good={data.metrics.cagr > 0} />
+                            <DetailedMetric title="Sharpe Ratio" value={data.metrics.sharpe} good={data.metrics.sharpe > 1} />
+                            <DetailedMetric title="Sortino Ratio" value={data.metrics.sortino} good={data.metrics.sortino > 1} />
+                            
+                            <DetailedMetric title="Total Trades" value={data.metrics.totalTrades} neutral />
+                            <DetailedMetric title="Win Rate" value={`${data.metrics.winRate}%`} good={data.metrics.winRate > 50} />
+                            <DetailedMetric title="Profit Factor" value={data.metrics.profitFactor} good={data.metrics.profitFactor > 1} />
+                            <DetailedMetric title="Expected Payoff" value={`$${data.metrics.expectedPayoff}`} good={data.metrics.expectedPayoff > 0} />
+                            
+                            <DetailedMetric title="Commissions Paid" value={`$${data.metrics.commission}`} neutral />
+                            <DetailedMetric title="Initial Capital" value={`$${data.metrics.initialCapital}`} neutral />
+                        </div>
+                    </div>
+
+                    <div className="glass-card p-6">
+                        <div className="flex justify-between items-center mb-6">
+                        <h2 className="text-lg font-bold flex items-center gap-2">
+                            <Maximize2 size={16} className="text-accentBlue" />
+                            Simulated Equity Curve ($100,000 Base)
+                        </h2>
+                        <div className="flex gap-2">
+                            <span className="px-3 py-1 bg-white/5 border border-borderDim rounded text-xs font-mono">
+                                Trades Executed: {data.trades.length}
+                            </span>
+                        </div>
+                        </div>
+                        <div ref={chartContainerRef} className="w-full h-[350px]" />
+                    </div>
                 </div>
             )}
-          </>
+            
+            {activeTab === 'TRADES' && (
+                <div className="glass-card p-5 max-h-[600px] overflow-auto">
+                    <h2 className="text-sm uppercase tracking-wider text-textMuted font-bold mb-4">Trade Execution Log</h2>
+                    {data.pairedTrades && data.pairedTrades.length > 0 ? (
+                        <div className="overflow-x-auto">
+                            <table className="w-full text-left border-collapse min-w-[800px]">
+                                <thead>
+                                    <tr className="border-b border-white/10 text-xs text-textMuted">
+                                        <th className="py-3 px-4 font-semibold uppercase tracking-wider bg-white/5 whitespace-nowrap">Entry Time</th>
+                                        <th className="py-3 px-4 font-semibold uppercase tracking-wider bg-white/5 whitespace-nowrap">Exit Time</th>
+                                        <th className="py-3 px-4 font-semibold uppercase tracking-wider bg-white/5 whitespace-nowrap">Type</th>
+                                        <th className="py-3 px-4 font-semibold uppercase tracking-wider bg-white/5 whitespace-nowrap text-right">Entry Price</th>
+                                        <th className="py-3 px-4 font-semibold uppercase tracking-wider bg-white/5 whitespace-nowrap text-right">Exit Price</th>
+                                        <th className="py-3 px-4 font-semibold uppercase tracking-wider bg-white/5 whitespace-nowrap text-right">P&L</th>
+                                        <th className="py-3 px-4 font-semibold uppercase tracking-wider bg-white/5 whitespace-nowrap text-right">Return %</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {[...data.pairedTrades].reverse().map((t, idx) => (
+                                        <tr key={idx} className="border-b border-white/5 hover:bg-white/5 text-sm transition-colors">
+                                            <td className="py-3 px-4 font-mono text-textSecondary whitespace-nowrap">{t.entryTime || t.time || '-'}</td>
+                                            <td className="py-3 px-4 font-mono text-textSecondary whitespace-nowrap">{t.exitTime || '-'}</td>
+                                            <td className="py-3 px-4 whitespace-nowrap">
+                                                <span className={`text-xs font-bold px-2 py-1 rounded ${t.type === 'LONG' || t.type === 'BUY' ? 'bg-accentGreen/10 text-accentGreen' : 'bg-accentRed/10 text-accentRed'}`}>
+                                                    {t.type}
+                                                </span>
+                                            </td>
+                                            <td className="py-3 px-4 text-right font-mono whitespace-nowrap">${t.entryPrice?.toFixed(2) || t.price?.toFixed(2) || '0.00'}</td>
+                                            <td className="py-3 px-4 text-right font-mono whitespace-nowrap">${t.exitPrice?.toFixed(2) || '0.00'}</td>
+                                            <td className={`py-3 px-4 text-right font-mono font-bold whitespace-nowrap ${t.netPnl >= 0 ? 'text-accentGreen' : 'text-accentRed'}`}>
+                                                {t.netPnl >= 0 ? '+' : ''}{t.netPnl?.toFixed(2) || '0.00'}
+                                            </td>
+                                            <td className={`py-3 px-4 text-right font-mono whitespace-nowrap ${t.returnPct >= 0 ? 'text-accentGreen' : 'text-accentRed'}`}>
+                                                {t.returnPct > 0 ? '+' : ''}{t.returnPct?.toFixed(2) || '0.00'}%
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    ) : (
+                        <div className="flex flex-col items-center justify-center py-12 text-textSecondary">
+                            <p className="text-sm">No valid trades paired or executed.</p>
+                        </div>
+                    )}
+                </div>
+            )}
+
+            {activeTab === 'ANALYSIS' && allStats && (
+                <div className="space-y-6">
+                    <div className="glass-card p-6">
+                        <h2 className="text-sm uppercase tracking-wider text-textMuted font-bold mb-4">Trade Statistics (All / Long / Short)</h2>
+                        <div className="overflow-x-auto">
+                            <table className="w-full text-left border-collapse">
+                                <thead>
+                                    <tr className="border-b border-white/10 text-xs text-textMuted bg-white/5">
+                                        <th className="py-3 px-4 font-semibold uppercase tracking-wider">Metric</th>
+                                        <th className="py-3 px-4 font-semibold uppercase tracking-wider text-right">All Trades</th>
+                                        <th className="py-3 px-4 font-semibold uppercase tracking-wider text-right">Long Trades</th>
+                                        <th className="py-3 px-4 font-semibold uppercase tracking-wider text-right">Short Trades</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr className="border-b border-white/5">
+                                        <td className="py-3 px-4 text-textSecondary font-medium">Net Profit</td>
+                                        <td className={`py-3 px-4 text-right font-mono font-bold ${allStats.netProfit >= 0 ? 'text-accentGreen' : 'text-accentRed'}`}>${allStats.netProfit.toFixed(2)}</td>
+                                        <td className={`py-3 px-4 text-right font-mono font-bold ${longStats.netProfit >= 0 ? 'text-accentGreen' : 'text-accentRed'}`}>${longStats.netProfit.toFixed(2)}</td>
+                                        <td className={`py-3 px-4 text-right font-mono font-bold ${shortStats.netProfit >= 0 ? 'text-accentGreen' : 'text-accentRed'}`}>${shortStats.netProfit.toFixed(2)}</td>
+                                    </tr>
+                                    <tr className="border-b border-white/5">
+                                        <td className="py-3 px-4 text-textSecondary font-medium">Gross Profit</td>
+                                        <td className="py-3 px-4 text-right font-mono text-accentGreen">${allStats.grossProfit.toFixed(2)}</td>
+                                        <td className="py-3 px-4 text-right font-mono text-accentGreen">${longStats.grossProfit.toFixed(2)}</td>
+                                        <td className="py-3 px-4 text-right font-mono text-accentGreen">${shortStats.grossProfit.toFixed(2)}</td>
+                                    </tr>
+                                    <tr className="border-b border-white/5">
+                                        <td className="py-3 px-4 text-textSecondary font-medium">Gross Loss</td>
+                                        <td className="py-3 px-4 text-right font-mono text-accentRed">-${allStats.grossLoss.toFixed(2)}</td>
+                                        <td className="py-3 px-4 text-right font-mono text-accentRed">-${longStats.grossLoss.toFixed(2)}</td>
+                                        <td className="py-3 px-4 text-right font-mono text-accentRed">-${shortStats.grossLoss.toFixed(2)}</td>
+                                    </tr>
+                                    <tr className="border-b border-white/5">
+                                        <td className="py-3 px-4 text-textSecondary font-medium">Total Trades</td>
+                                        <td className="py-3 px-4 text-right font-mono">{allStats.total}</td>
+                                        <td className="py-3 px-4 text-right font-mono">{longStats.total}</td>
+                                        <td className="py-3 px-4 text-right font-mono">{shortStats.total}</td>
+                                    </tr>
+                                    <tr className="border-b border-white/5">
+                                        <td className="py-3 px-4 text-textSecondary font-medium">Win Rate</td>
+                                        <td className="py-3 px-4 text-right font-mono">{allStats.winRate.toFixed(2)}%</td>
+                                        <td className="py-3 px-4 text-right font-mono">{longStats.winRate.toFixed(2)}%</td>
+                                        <td className="py-3 px-4 text-right font-mono">{shortStats.winRate.toFixed(2)}%</td>
+                                    </tr>
+                                    <tr>
+                                        <td className="py-3 px-4 text-textSecondary font-medium">Profit Factor</td>
+                                        <td className="py-3 px-4 text-right font-mono">{allStats.profitFactor.toFixed(2)}</td>
+                                        <td className="py-3 px-4 text-right font-mono">{longStats.profitFactor.toFixed(2)}</td>
+                                        <td className="py-3 px-4 text-right font-mono">{shortStats.profitFactor.toFixed(2)}</td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                        <div className="glass-card p-6">
+                            <h2 className="text-sm uppercase tracking-wider text-textMuted font-bold mb-6">Win/Loss Distribution</h2>
+                            <div className="flex flex-col gap-4">
+                                <div className="flex items-center justify-between text-sm">
+                                    <span className="text-accentGreen font-bold flex items-center gap-2"><div className="w-3 h-3 rounded-full bg-accentGreen"></div> Wins ({allStats.wins})</span>
+                                    <span className="text-accentRed font-bold flex items-center gap-2">Losses ({allStats.losses}) <div className="w-3 h-3 rounded-full bg-accentRed"></div></span>
+                                </div>
+                                <div className="h-4 w-full rounded-full overflow-hidden flex bg-white/5">
+                                    {allStats.total > 0 && (
+                                        <>
+                                            <div style={{width: `${allStats.winRate}%`}} className="h-full bg-accentGreen transition-all"></div>
+                                            <div style={{width: `${100 - allStats.winRate}%`}} className="h-full bg-accentRed transition-all"></div>
+                                        </>
+                                    )}
+                                </div>
+                            </div>
+                        </div>
+
+                        <div className="glass-card p-6">
+                            <h2 className="text-sm uppercase tracking-wider text-textMuted font-bold mb-6">Profit Structure</h2>
+                            <div className="space-y-4 text-sm font-mono">
+                                <div className="flex justify-between items-center">
+                                    <span className="text-textSecondary">Gross Profit</span>
+                                    <span className="text-accentGreen font-bold">${allStats.grossProfit.toFixed(2)}</span>
+                                </div>
+                                <div className="flex justify-between items-center">
+                                    <span className="text-textSecondary">Gross Loss</span>
+                                    <span className="text-accentRed font-bold">-${allStats.grossLoss.toFixed(2)}</span>
+                                </div>
+                                <div className="w-full h-px bg-white/10 my-2"></div>
+                                <div className="flex justify-between items-center text-lg">
+                                    <span className="text-textPrimary font-bold">Net Profit</span>
+                                    <span className={`font-bold ${allStats.netProfit >= 0 ? 'text-accentGreen' : 'text-accentRed'}`}>
+                                        ${allStats.netProfit.toFixed(2)}
+                                    </span>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Benchmarking */}
+                        <div className="glass-card p-6 md:col-span-2">
+                            <h2 className="text-sm uppercase tracking-wider text-textMuted font-bold mb-6">Benchmarking (Strategy vs Buy & Hold)</h2>
+                            <div className="flex items-end gap-12 h-40 max-w-md mx-auto">
+                                <div className="flex-1 flex flex-col justify-end gap-2 text-center h-full relative group">
+                                    <span className={`font-mono font-bold text-xl ${data.metrics.profit > 0 ? 'text-accentBlue' : 'text-accentRed'}`}>
+                                        {((data.metrics.profit / data.metrics.initialCapital) * 100).toFixed(2)}%
+                                    </span>
+                                    <div className={`w-full rounded-t-xl transition-all ${data.metrics.profit > 0 ? 'bg-accentBlue' : 'bg-accentRed/80'}`} style={{ height: `${Math.max(10, Math.min(100, Math.abs((data.metrics.profit / data.metrics.initialCapital) * 100)))}%` }}></div>
+                                    <span className="text-xs font-bold text-textSecondary uppercase tracking-widest mt-2">{strategy} Strategy</span>
+                                </div>
+                                <div className="flex-1 flex flex-col justify-end gap-2 text-center h-full relative group">
+                                    <span className={`font-mono font-bold text-xl ${data.metrics.buyHoldReturn > 0 ? 'text-textPrimary' : 'text-accentRed'}`}>
+                                        {data.metrics.buyHoldReturn.toFixed(2)}%
+                                    </span>
+                                    <div className={`w-full rounded-t-xl transition-all ${data.metrics.buyHoldReturn > 0 ? 'bg-white/20' : 'bg-accentRed/50'}`} style={{ height: `${Math.max(10, Math.min(100, Math.abs(data.metrics.buyHoldReturn)))}%` }}></div>
+                                    <span className="text-xs font-bold text-textSecondary uppercase tracking-widest mt-2">Buy & Hold</span>
+                                </div>
+                            </div>
+                            <div className="mt-8 text-center">
+                                <p className="text-sm text-textSecondary">
+                                    The strategy {data.metrics.profit / data.metrics.initialCapital * 100 > data.metrics.buyHoldReturn ? <span className="text-accentGreen font-bold">outperformed</span> : <span className="text-accentRed font-bold">underperformed</span>} the market by {Math.abs(((data.metrics.profit / data.metrics.initialCapital) * 100) - data.metrics.buyHoldReturn).toFixed(2)}%.
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            )}
+          </div>
       )}
     </div>
   );
 }
 
-function MetricCard({ title, value, good }) {
-  const color = good === null ? 'text-textPrimary' : good ? 'text-accentGreen' : 'text-accentRed';
+function DetailedMetric({ title, value, good, neutral }) {
+  const color = neutral ? 'text-textPrimary' : good ? 'text-accentGreen' : 'text-accentRed';
   return (
-    <div className="glass-card p-5 flex flex-col justify-center">
-      <h3 className="text-xs font-bold text-textMuted uppercase tracking-wider mb-2">{title}</h3>
-      <div className={`text-2xl font-mono font-bold ${color}`}>{value}</div>
+    <div className="flex justify-between items-center py-2 border-b border-white/5 last:border-0">
+      <span className="text-sm tracking-wide text-textSecondary">{title}</span>
+      <span className={`font-mono text-sm font-bold ${color}`}>{value}</span>
     </div>
   );
 }

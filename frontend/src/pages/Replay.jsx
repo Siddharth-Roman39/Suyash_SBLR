@@ -2,10 +2,10 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Play, Pause, SkipForward, SkipBack, RotateCcw,
   RefreshCw, AlertTriangle, ChevronRight, Clock,
-  TrendingDown, TrendingUp
+  TrendingDown, TrendingUp, X, Trash2
 } from 'lucide-react';
 import Chart from '../components/chart/Chart';
-import { fetchMarketData, fetchRegimeData, updateSession, fetchSessionTrades, executeTrade as executeTradeApi, triggerTradeApi } from '../services/api';
+import { fetchMarketData, fetchRegimeData, updateSession, fetchSessionTrades, executeTrade as executeTradeApi, triggerTradeApi, resetSessionTrades } from '../services/api';
 import { useReplay } from '../hooks/useReplay';
 import { useSelector } from 'react-redux';
 
@@ -19,7 +19,7 @@ export default function Replay() {
 
   const [symbol,   setSymbol]   = useState(activeSession?.asset || 'BTCUSDT');
   const [interval, setIntervalV] = useState(activeSession?.timeframe || '1h');
-  const [limit,    setLimit]    = useState(200);
+  const [limit,    setLimit]    = useState(1000);
 
   const [fullData,    setFullData]    = useState([]);
   const [loading,     setLoading]     = useState(false);
@@ -51,7 +51,12 @@ export default function Replay() {
     setError(null);
     setRegimeData([]);
     try {
-      const data = await fetchMarketData({ symbol, interval, limit });
+      const payload = { symbol, interval, limit };
+      if (activeSession) {
+         if (activeSession.startDate) payload.startTime = new Date(activeSession.startDate).getTime();
+         if (activeSession.endDate) payload.endTime = new Date(activeSession.endDate).getTime() + (24 * 60 * 60 * 1000) - 1;
+      }
+      const data = await fetchMarketData(payload);
       setFullData(data);
       fetchRegimeData(data)
         .then(setRegimeData)
@@ -77,21 +82,48 @@ export default function Replay() {
 
   useEffect(() => { loadTrades(); }, [loadTrades]);
 
+  const activeIdx = Math.max(0, currentIndex - 1);
+  const currentRegime = regimeData[activeIdx] ?? null;
+  const activeCandle = fullData[activeIdx];
+  const activeClose = activeCandle?.close || null;
+
+  const floatingPnL = trades.reduce((acc, t) => {
+    if (t.entryIndex > currentIndex || t.status === 'PENDING') return acc; 
+    
+    if (t.status === 'OPEN') {
+       if (activeClose) return acc + (t.type === 'BUY' ? (activeClose - t.entryPrice)*t.quantity : (t.entryPrice - activeClose)*t.quantity);
+    } else {
+       if (t.exitIndex <= currentIndex) {
+          return acc + t.pnl;
+       } else if (activeClose) {
+          return acc + (t.type === 'BUY' ? (activeClose - t.entryPrice)*t.quantity : (t.entryPrice - activeClose)*t.quantity);
+       }
+    }
+    return acc;
+  }, 0);
+
+  const liveBalance = activeSession ? (activeSession.initialBalance + floatingPnL) : 0;
+
   // Sync state upward to DB periodically
   useEffect(() => {
     if (activeSession && currentIndex > activeSession.currentIndex) {
        const timer = setTimeout(() => {
-           updateSession(activeSession._id, { currentIndex }).catch(console.error);
+           updateSession(activeSession._id, { currentIndex, totalEquity: liveBalance }).catch(console.error);
        }, 2000);
        return () => clearTimeout(timer);
     }
-  }, [currentIndex, activeSession]);
+  }, [currentIndex, activeSession, liveBalance]);
 
-  const chartData = replayData.length > 0 ? replayData : fullData;
-  const activeIdx = Math.max(0, currentIndex - 1);
-  const currentRegime = regimeData[activeIdx] ?? null;
-  const activeCandle = chartData[activeIdx];
-  const activeClose = activeCandle?.close || null;
+  const chartData = useMemo(() => {
+    if (replayData.length === 0) return fullData;
+    const filled = [...replayData];
+    for (let i = replayData.length; i < fullData.length; i++) {
+        filled.push({ time: fullData[i].time });
+    }
+    return filled;
+  }, [replayData, fullData]);
+
+
 
   // === LOCAL INTERSECTION ENGINE (SL / TP / LIMIT) ===
   useEffect(() => {
@@ -183,6 +215,38 @@ export default function Replay() {
     }
   };
 
+  const handleManualClose = async (tradeId) => {
+    if (!activeClose || tradeLoading) return;
+    setTradeLoading(true);
+    try {
+      await triggerTradeApi({
+        tradeId,
+        triggerPrice: activeClose,
+        currentIndex,
+        triggerType: 'MANUAL_CLOSE'
+      });
+      await loadTrades();
+    } catch (e) {
+      alert(`Manual close failed: ${e.message}`);
+    } finally {
+      setTradeLoading(false);
+    }
+  };
+
+  const handleResetSession = async () => {
+    if (!activeSession) return;
+    if (!window.confirm("Are you sure you want to delete all trades and reset the simulation?")) return;
+    
+    try {
+      setLoading(true);
+      await resetSessionTrades(activeSession._id);
+      window.location.reload(); 
+    } catch (e) {
+      alert(e.message);
+      setLoading(false);
+    }
+  };
+
   const tradeMarkers = useMemo(() => {
     const markers = [];
     trades.forEach(t => {
@@ -229,20 +293,6 @@ export default function Replay() {
     return lines;
   }, [trades, currentIndex]);
 
-  const floatingPnL = trades.reduce((acc, t) => {
-    if (t.entryIndex > currentIndex || t.status === 'PENDING') return acc; 
-    
-    if (t.status === 'OPEN') {
-       if (activeClose) return acc + (t.type === 'BUY' ? (activeClose - t.entryPrice)*t.quantity : (t.entryPrice - activeClose)*t.quantity);
-    } else {
-       if (t.exitIndex <= currentIndex) {
-          return acc + t.pnl;
-       } else if (activeClose) {
-          return acc + (t.type === 'BUY' ? (activeClose - t.entryPrice)*t.quantity : (t.entryPrice - activeClose)*t.quantity);
-       }
-    }
-    return acc;
-  }, 0);
 
 
   return (
@@ -250,7 +300,16 @@ export default function Replay() {
       {/* Header bar */}
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
-          <h2 className="text-2xl font-bold text-textPrimary">Market Replay</h2>
+          <div className="flex items-center gap-3">
+            <h2 className="text-2xl font-bold text-textPrimary">
+              {activeSession ? activeSession.name : 'Market Replay'}
+            </h2>
+            {activeSession && (
+              <span className={`px-3 py-1 rounded-xl text-sm font-bold font-mono transition-colors ${liveBalance >= activeSession.initialBalance ? 'bg-accentGreen/10 border border-accentGreen/20 text-accentGreen shadow-[0_0_10px_rgba(16,185,129,0.1)]' : 'bg-accentRed/10 border border-accentRed/20 text-accentRed shadow-[0_0_10px_rgba(239,68,68,0.1)]'}`}>
+                Balance: ${liveBalance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </span>
+            )}
+          </div>
           <p className="text-textSecondary text-sm mt-0.5">Advanced Conditional Execution Simulator</p>
         </div>
 
@@ -263,6 +322,11 @@ export default function Replay() {
           <button onClick={loadData} disabled={loading} className="p-2 rounded-lg border border-borderDim bg-white/5 text-textMuted hover:text-textPrimary hover:border-borderGlow transition-all disabled:opacity-40">
             <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
           </button>
+          {activeSession && (
+             <button onClick={handleResetSession} disabled={loading} title="Wipe Session Trades & Reset" className="p-2 rounded-lg border border-accentRed/20 bg-accentRed/5 text-accentRed hover:bg-accentRed hover:text-white transition-all disabled:opacity-40 ml-2">
+               <Trash2 size={15} />
+             </button>
+          )}
         </div>
       </div>
 
@@ -372,63 +436,108 @@ export default function Replay() {
                      </div>
                    </div>
 
-                   <div className="grid grid-cols-2 gap-2 mt-2 pt-2 border-t border-borderDim">
-                      <button onClick={() => handleExecute('BUY')} disabled={tradeLoading || !activeClose} className="flex justify-center gap-1.5 py-2.5 bg-accentGreen/10 border border-accentGreen/30 text-accentGreen hover:bg-accentGreen hover:text-black rounded-lg text-xs font-bold disabled:opacity-50"><TrendingUp size={14} /> BUY</button>
-                      <button onClick={() => handleExecute('SELL')} disabled={tradeLoading || !activeClose} className="flex justify-center gap-1.5 py-2.5 bg-accentRed/10 border border-accentRed/30 text-accentRed hover:bg-accentRed hover:text-white rounded-lg text-xs font-bold disabled:opacity-50"><TrendingDown size={14} /> SELL</button>
+                   <div className="grid grid-cols-2 gap-3 mt-4 pt-4 border-t border-borderDim">
+                      <button onClick={() => handleExecute('BUY')} disabled={tradeLoading || !activeClose} className="flex flex-col items-center justify-center py-4 bg-accentGreen/10 border border-accentGreen/30 text-accentGreen hover:bg-accentGreen hover:text-black rounded-xl font-bold disabled:opacity-50 transition-all duration-300 ease-out hover:-translate-y-1 hover:scale-[1.02] active:scale-95 active:translate-y-0 shadow-[0_0_15px_rgba(16,185,129,0.1)] hover:shadow-[0_0_30px_rgba(16,185,129,0.4)] relative overflow-hidden group">
+                         <div className="absolute inset-0 bg-gradient-to-t from-black/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity"></div>
+                         <span className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider mb-1 opacity-80 relative z-10"><TrendingUp size={14} /> Buy / Long</span>
+                         <span className="font-mono text-lg relative z-10">{activeClose ? `$${activeClose.toLocaleString(undefined, {minimumFractionDigits: 2})}` : '---'}</span>
+                      </button>
+                      <button onClick={() => handleExecute('SELL')} disabled={tradeLoading || !activeClose} className="flex flex-col items-center justify-center py-4 bg-accentRed/10 border border-accentRed/30 text-accentRed hover:bg-accentRed hover:text-white rounded-xl font-bold disabled:opacity-50 transition-all duration-300 ease-out hover:-translate-y-1 hover:scale-[1.02] active:scale-95 active:translate-y-0 shadow-[0_0_15px_rgba(239,68,68,0.1)] hover:shadow-[0_0_30px_rgba(239,68,68,0.4)] relative overflow-hidden group">
+                         <div className="absolute inset-0 bg-gradient-to-t from-black/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity"></div>
+                         <span className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider mb-1 opacity-80 relative z-10"><TrendingDown size={14} /> Sell / Short</span>
+                         <span className="font-mono text-lg relative z-10">{activeClose ? `$${activeClose.toLocaleString(undefined, {minimumFractionDigits: 2})}` : '---'}</span>
+                      </button>
                    </div>
                 </div>
              )}
           </div>
+        </div>
+      </div>
 
-          <div className="glass-card flex-1 relative overflow-hidden flex flex-col max-h-[300px]">
-             <div className="flex gap-2 p-3 border-b border-borderDim">
-                 {['ALL', 'PENDING', 'OPEN', 'CLOSED'].map(t => (
-                    <button key={t} onClick={() => setTabFilter(t)} className={`text-[10px] font-bold px-2 py-1 rounded ${tabFilter === t ? 'bg-accentBlue/20 text-accentBlue' : 'text-textMuted bg-white/5'}`}>{t}</button>
-                 ))}
-             </div>
-             <div className="flex-1 overflow-y-auto p-3 space-y-2">
-                {trades.length === 0 ? (
-                   <p className="text-[10px] text-textMuted text-center">No trace records here.</p>
-                ) : (
-                   trades
-                    .filter(t => t.entryIndex <= currentIndex)
-                    .filter(t => tabFilter === 'ALL' || t.status === tabFilter)
-                    .sort((a, b) => b.entryIndex - a.entryIndex)
-                    .map(t => {
-                      const isActiveTimeline = t.status === 'PENDING' || t.status === 'OPEN' || (t.status === 'CLOSED' && t.exitIndex > currentIndex);
-                      const displayStatus = isActiveTimeline ? t.status : 'CLOSED';
-                      if (tabFilter !== 'ALL' && displayStatus !== tabFilter) return null;
+      {/* Bottom Terminal (MetaTrader 4 Style) */}
+      <div className="glass-card mt-4 p-0 overflow-hidden flex flex-col h-[280px]">
+        <div className="flex bg-[#111115] border-b border-borderDim text-xs font-semibold">
+           {['Trade', 'Exposure', 'History', 'Toolbox'].map(t => (
+             <button key={t} onClick={() => setTabFilter(t === 'History' ? 'CLOSED' : t === 'Trade' ? 'OPEN' : t)} 
+                     className={`px-6 py-2 border-r border-borderDim transition-all ${
+                         (t === 'Trade' && tabFilter === 'OPEN') || (t === 'History' && tabFilter === 'CLOSED') || (tabFilter === t)
+                         ? 'bg-bgSecondary text-accentBlue shadow-[inset_0_2px_0_theme(colors.accentBlue)]' 
+                         : 'text-textMuted hover:bg-white/5'
+                     }`}>
+                {t}
+             </button>
+           ))}
+        </div>
 
-                      return (
-                         <div key={t._id} className="bg-white/5 border border-white/5 p-2 rounded-lg text-xs">
-                            <div className="flex justify-between items-center mb-1">
-                               <div className="flex items-center gap-1.5">
-                                  <span className={`text-[10px] px-1 rounded font-bold ${t.type === 'BUY' ? 'bg-accentGreen/20 text-accentGreen' : 'bg-accentRed/20 text-accentRed'}`}>{t.type}</span>
-                                  <span className={`text-[10px] font-bold ${displayStatus === 'OPEN' ? 'text-accentBlue' : displayStatus === 'PENDING' ? 'text-accentAmber' : 'text-textMuted'}`}>{displayStatus}</span>
-                               </div>
-                               <span className="text-[10px] font-mono text-textMuted/50">ix:{t.entryIndex}</span>
-                            </div>
-                            <div className="text-[10px] text-textMuted font-mono">
-                               <span>EN: ${t.entryPrice?.toLocaleString() || '---'} {t.quantity}U</span>
-                            </div>
-                            {(t.stopLoss || t.takeProfit) && (
-                               <div className="flex gap-2 mt-1 text-[9px] font-mono">
-                                  {t.stopLoss && <span className="text-accentRed border border-accentRed/20 px-1 rounded">SL ${t.stopLoss}</span>}
-                                  {t.takeProfit && <span className="text-accentGreen border border-accentGreen/20 px-1 rounded">TP ${t.takeProfit}</span>}
-                               </div>
-                            )}
-                            {displayStatus === 'CLOSED' && t.exitPrice && (
-                               <div className="flex justify-between items-center text-[10px] text-textMuted font-mono mt-1 pt-1 border-t border-white/5">
-                                  <span>EX: ${t.exitPrice.toLocaleString()}</span>
-                                  <span className={t.pnl >= 0 ? 'text-accentGreen' : 'text-accentRed'}>{t.pnl >= 0 ? '+' : ''}${t.pnl?.toFixed(2)}</span>
-                               </div>
-                            )}
-                         </div>
-                      );
-                   })
-                )}
-             </div>
-          </div>
+        <div className="flex-1 overflow-auto p-0 bg-[#08080a]">
+           <table className="w-full text-left text-xs whitespace-nowrap">
+             <thead className="sticky top-0 bg-[#16161a] text-textMuted border-b border-borderDim z-10">
+               <tr>
+                 <th className="px-4 py-2 font-medium">Ticket</th>
+                 <th className="px-4 py-2 font-medium">Time (ix)</th>
+                 <th className="px-4 py-2 font-medium">Type</th>
+                 <th className="px-4 py-2 font-medium">Volume</th>
+                 <th className="px-4 py-2 font-medium">Entry Price</th>
+                 <th className="px-4 py-2 font-medium">S / L</th>
+                 <th className="px-4 py-2 font-medium">T / P</th>
+                 <th className="px-4 py-2 font-medium text-right">Current Price</th>
+                 <th className="px-4 py-2 font-medium text-right">Profit</th>
+                 <th className="px-4 py-2 text-center w-10"></th>
+               </tr>
+             </thead>
+             <tbody className="divide-y divide-borderDim/50 font-mono text-[11px]">
+                {trades
+                  .filter(t => t.entryIndex <= currentIndex)
+                  .filter(t => tabFilter === 'ALL' || (tabFilter === 'OPEN' ? (t.status === 'OPEN' || t.status === 'PENDING') : t.status === tabFilter))
+                  .sort((a, b) => b.entryIndex - a.entryIndex)
+                  .map(t => {
+                     const isClosed = t.status === 'CLOSED' && t.exitIndex <= currentIndex;
+                     
+                     let currentPnl = t.pnl || 0;
+                     if (!isClosed && activeClose) {
+                        currentPnl = t.type === 'BUY' ? (activeClose - t.entryPrice) * t.quantity : (t.entryPrice - activeClose) * t.quantity;
+                     }
+                     
+                     return (
+                        <tr key={t._id} className="hover:bg-white/5 transition-colors group">
+                          <td className="px-4 py-1.5 text-textSecondary">{t._id.slice(-6)}</td>
+                          <td className="px-4 py-1.5">{t.entryIndex}</td>
+                          <td className={`px-4 py-1.5 font-bold ${t.type === 'BUY' ? 'text-accentBlue' : 'text-accentRed'}`}>{t.type.toLowerCase()}</td>
+                          <td className="px-4 py-1.5">{t.quantity.toFixed(3)}</td>
+                          <td className="px-4 py-1.5">{t.entryPrice.toFixed(2)}</td>
+                          <td className="px-4 py-1.5 text-textMuted">{t.stopLoss ? t.stopLoss.toFixed(2) : '0.00'}</td>
+                          <td className="px-4 py-1.5 text-textMuted">{t.takeProfit ? t.takeProfit.toFixed(2) : '0.00'}</td>
+                          <td className="px-4 py-1.5 text-right">{isClosed ? t.exitPrice?.toFixed(2) : activeClose?.toFixed(2) || '---'}</td>
+                          <td className={`px-4 py-1.5 text-right font-bold ${currentPnl > 0 ? 'text-accentGreen' : currentPnl < 0 ? 'text-accentRed' : 'text-textPrimary'}`}>
+                             {currentPnl > 0 ? '+' : ''}{currentPnl.toFixed(2)}
+                          </td>
+                          <td className="px-4 py-1.5 text-center">
+                             {!isClosed && (
+                               <button 
+                                 onClick={() => handleManualClose(t._id)}
+                                 className="text-textMuted hover:text-accentRed transition-colors opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-accentRed/10">
+                                 <X size={14} />
+                               </button>
+                             )}
+                          </td>
+                        </tr>
+                     );
+                  })}
+             </tbody>
+           </table>
+           
+           <div className="sticky bottom-0 bg-[#16161a] border-t border-borderDim px-4 py-1.5 flex justify-between text-[11px] font-mono text-textMuted shadow-[0_-5px_15px_rgba(0,0,0,0.5)]">
+               <div className="flex gap-4">
+                  <span>Balance: <strong className="text-textPrimary">${activeSession?.currentBalance?.toFixed(2) || '0.00'}</strong></span>
+                  <span>Equity: <strong className="text-textPrimary">${activeSession ? liveBalance.toLocaleString(undefined, {minimumFractionDigits: 2}) : '0.00'}</strong></span>
+                  <span>Free Margin: <strong className="text-textPrimary">${activeSession?.currentBalance?.toFixed(2) || '0.00'}</strong></span>
+               </div>
+               <div className="font-bold">
+                  Total Floating PnL: <span className={floatingPnL > 0 ? 'text-accentGreen' : floatingPnL < 0 ? 'text-accentRed' : 'text-textPrimary'}>
+                    {floatingPnL > 0 ? '+' : ''}{floatingPnL?.toFixed(2) || '0.00'}
+                  </span>
+               </div>
+           </div>
         </div>
       </div>
     </div>

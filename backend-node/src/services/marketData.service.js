@@ -9,8 +9,18 @@ const CACHE_TTL_MS = 60 * 1000; // 1 minute
  * @param {number} limit - number of candles (max 1000)
  * @returns {Array} formatted OHLCV objects
  */
-export const fetchHistoricalData = async (symbol, interval, limit) => {
-    const cacheKey = `${symbol}_${interval}_${limit}`;
+export const fetchHistoricalData = async (symbol, interval, limit, startTime = null, endTime = null) => {
+    let cacheKey = `${symbol}_${interval}_${limit}`;
+    let url = `https://api.binance.com/api/v3/klines?symbol=${symbol}&interval=${interval}&limit=${limit}`;
+
+    if (startTime) {
+        url += `&startTime=${startTime}`;
+        cacheKey += `_s${startTime}`;
+    }
+    if (endTime) {
+        url += `&endTime=${endTime}`;
+        cacheKey += `_e${endTime}`;
+    }
 
     // Return cached data if still fresh
     if (cache.has(cacheKey)) {
@@ -20,8 +30,6 @@ export const fetchHistoricalData = async (symbol, interval, limit) => {
             return data;
         }
     }
-
-    const url = `https://api.binance.com/api/v3/klines?symbol=${symbol}&interval=${interval}&limit=${limit}`;
 
     const response = await fetch(url);
 

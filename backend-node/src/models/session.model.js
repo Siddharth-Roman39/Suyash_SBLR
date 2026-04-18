@@ -17,6 +17,7 @@ const sessionSchema = mongoose.Schema({
     status:         { type: String, enum: ['active', 'completed'], default: 'active' },
     initialBalance: { type: Number, default: 100000 },
     currentBalance: { type: Number, default: 100000 },
+    totalEquity:    { type: Number, default: 100000 },
     positions:      [positionSchema],
     createdAt:      { type: Date, default: Date.now }
 });

@@ -32,13 +32,14 @@ export const listSessions = asyncHandler(async (req, res) => {
 });
 
 export const updateSession = asyncHandler(async (req, res) => {
-  const { currentIndex, currentBalance, status } = req.body;
+  const { currentIndex, currentBalance, status, totalEquity } = req.body;
   
   // construct updates object to avoid undefined overwrites
   const updates = {};
   if (currentIndex !== undefined) updates.currentIndex = currentIndex;
   if (currentBalance !== undefined) updates.currentBalance = currentBalance;
   if (status !== undefined) updates.status = status;
+  if (totalEquity !== undefined) updates.totalEquity = totalEquity;
 
   const session = await SessionService.updateSession(req.params.id, updates);
   res.json(session);
@@ -47,4 +48,9 @@ export const updateSession = asyncHandler(async (req, res) => {
 export const deleteSession = asyncHandler(async (req, res) => {
   await SessionService.deleteSession(req.params.id);
   res.json({ message: 'Session removed' });
+});
+
+export const resetSession = asyncHandler(async (req, res) => {
+  const session = await SessionService.resetSessionTrades(req.params.id);
+  res.json({ message: 'Session reset', session });
 });

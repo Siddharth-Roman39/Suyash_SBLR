@@ -134,8 +134,12 @@ export default function SessionManager() {
                 </div>
                 <div className="flex items-center gap-3">
                   <div className="text-right mr-4">
-                    <p className="text-xs text-textMuted uppercase">Balance</p>
-                    <p className={`font-bold ${s.currentBalance >= s.initialBalance ? 'text-accentGreen' : 'text-accentRed'}`}>${s.currentBalance.toLocaleString()}</p>
+                    <p className="text-xs text-textMuted uppercase">Total Equity</p>
+                    <p className={`font-bold ${
+                        (s.currentBalance + (s.positions || []).reduce((acc, p) => acc + (p.quantity * p.avgPrice), 0)) >= s.initialBalance ? 'text-accentGreen' : 'text-accentRed'
+                    }`}>
+                        ${(s.currentBalance + (s.positions || []).reduce((acc, p) => acc + (p.quantity * p.avgPrice), 0)).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </p>
                   </div>
                   <button onClick={() => handleResume(s)} className="p-2 border border-accentGreen/30 text-accentGreen rounded-xl bg-accentGreen/10 hover:bg-accentGreen/20 transition-colors">
                     <Play size={16} />

@@ -5,8 +5,8 @@ import { Boxes, Cpu, Layers, PlayCircle, FlaskConical, Crosshair, BookOpen } fro
 const NAV_ITEMS = [
   { label: 'Control Hub', icon: <Boxes size={20} />, path: '/' },
   { label: 'Environment Arrays', icon: <Cpu size={20} />, path: '/sessions' },
-  { label: 'Strategy Lab', icon: <Layers size={20} />, path: '/strategies' },
   { label: 'Execution Replay',  icon: <PlayCircle size={20} />, path: '/replay' },
+  { label: 'Strategy Lab', icon: <Layers size={20} />, path: '/strategies' },
   { label: 'Backtest Engine',  icon: <FlaskConical size={20} />, path: '/backtest' },
   { label: 'Live Simulation', icon: <Crosshair size={20} />, path: '/paper-trading' },
   { label: 'Intelligence Log', icon: <BookOpen size={20} />, path: '/journal' },

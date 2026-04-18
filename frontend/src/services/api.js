@@ -1,4 +1,4 @@
-const BASE_URL = import.meta.env.VITE_API_URL_NODE || 'http://localhost:5001';
+const BASE_URL = import.meta.env.VITE_API_URL_NODE || '';
 
 /**
  * Fetch OHLCV candlestick data from the Node.js backend.
@@ -8,8 +8,10 @@ const BASE_URL = import.meta.env.VITE_API_URL_NODE || 'http://localhost:5001';
  * @param {number} limit    - number of candles (max 1000)
  * @returns {Promise<Array<{time,open,high,low,close,volume}>>}
  */
-export const fetchMarketData = async ({ symbol = 'BTCUSDT', interval = '1h', limit = 100 } = {}) => {
-  const url = `${BASE_URL}/api/market-data?symbol=${symbol}&interval=${interval}&limit=${limit}`;
+export const fetchMarketData = async ({ symbol = 'BTCUSDT', interval = '1h', limit = 100, startTime, endTime } = {}) => {
+  let url = `${BASE_URL}/api/market-data?symbol=${symbol}&interval=${interval}&limit=${limit}`;
+  if (startTime) url += `&startTime=${startTime}`;
+  if (endTime) url += `&endTime=${endTime}`;
 
   const response = await fetch(url);
 
@@ -159,6 +161,16 @@ export const deleteSession = async (sessionId) => {
   if (!response.ok) {
     const err = await response.json().catch(() => ({}));
     throw new Error(err.message || `Failed to delete session (${response.status})`);
+  }
+  return response.json();
+};
+
+export const resetSessionTrades = async (sessionId) => {
+  const url = `${BASE_URL}/api/session/${sessionId}/reset`;
+  const response = await fetch(url, { method: 'POST' });
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}));
+    throw new Error(err.message || `Failed to reset session (${response.status})`);
   }
   return response.json();
 };

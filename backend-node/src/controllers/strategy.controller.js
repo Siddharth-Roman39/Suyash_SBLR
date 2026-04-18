@@ -2,14 +2,12 @@ import asyncHandler from 'express-async-handler';
 import { config } from '../config/env.js';
 import Strategy from '../models/strategy.model.js';
 import StrategyRun from '../models/strategyRun.model.js';
+import { runBacktest as runNativeBacktest, executeValidationPipeline } from '../services/engine.service.js';
 
 const PAPER_USER_ID = '000000000000000000000001';
 
-// Default to port 8000 where FastAPI runs
-const PYTHON_ENGINE_URL = 'http://127.0.0.1:8000';
-
 /**
- * Proxy POST /api/strategy/backtest to Python /backtest/run
+ * Execute Backtest natively via Javascript Engine
  */
 export const runBacktest = asyncHandler(async (req, res) => {
     const { strategy, data, parameters, sessionId, strategyId } = req.body;
@@ -20,29 +18,18 @@ export const runBacktest = asyncHandler(async (req, res) => {
     }
 
     try {
-        const pyRes = await fetch(`${PYTHON_ENGINE_URL}/backtest/run`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ strategy, data, parameters: parameters || {} })
-        });
+        const json = runNativeBacktest(strategy, data, parameters || {});
         
-        const json = await pyRes.json();
-        
-        if (!pyRes.ok) {
-            res.status(pyRes.status);
-            throw new Error(json.detail || 'Python Engine Error');
-        }
-
         // Trace and record Execution history automatically if mapped tracking bound endpoints are provided safely
         if (json.metrics && sessionId && strategyId) {
             await StrategyRun.create({
                  strategyId,
                  sessionId,
                  metrics: {
-                     total_return: json.metrics.total_return,
-                     sharpe_ratio: json.metrics.sharpe_ratio,
-                     max_drawdown: json.metrics.max_drawdown,
-                     win_rate: json.metrics.win_rate // fallback natively handled safely
+                     total_return: json.metrics.cagr || json.metrics.profit,
+                     sharpe_ratio: json.metrics.sharpe,
+                     max_drawdown: json.metrics.drawdown,
+                     win_rate: json.metrics.winRate
                  }
             });
         }
@@ -50,12 +37,12 @@ export const runBacktest = asyncHandler(async (req, res) => {
         res.json(json);
     } catch (err) {
         res.status(500);
-        throw new Error(`Failed to reach Python Backtest Engine: ${err.message}`);
+        throw new Error(`Failed to execute Node Backtest Engine: ${err.message}`);
     }
 });
 
 /**
- * Proxy POST /api/strategy/pipeline to Python /pipeline/run
+ * Execute Pipeline natively via Javascript Engine
  */
 export const runPipeline = asyncHandler(async (req, res) => {
     const { strategy, data, parameters } = req.body;
@@ -66,23 +53,11 @@ export const runPipeline = asyncHandler(async (req, res) => {
     }
 
     try {
-        const pyRes = await fetch(`${PYTHON_ENGINE_URL}/pipeline/run`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ strategy, data, parameters: parameters || {} })
-        });
-        
-        const json = await pyRes.json();
-        
-        if (!pyRes.ok) {
-            res.status(pyRes.status);
-            throw new Error(json.detail || 'Python Engine Error');
-        }
-
+        const json = executeValidationPipeline(strategy, data, parameters || {});
         res.json(json);
     } catch (err) {
         res.status(500);
-        throw new Error(`Failed to reach Python Pipeline Engine: ${err.message}`);
+        throw new Error(`Failed to execute Node Pipeline Engine: ${err.message}`);
     }
 });
 
